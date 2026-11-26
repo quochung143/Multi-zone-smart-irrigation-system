@@ -3,6 +3,8 @@
 
 #include "app_config.h"
 #include "driver/gpio.h"
+#include "esp_attr.h"
+#include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -17,6 +19,18 @@ static pump_source_t run_source = SRC_CMD;
 static uint16_t run_cmd_seq = 0;
 static uint16_t run_target_s = 0;
 static uint32_t run_start_ms = 0;
+
+// Giữ qua reset mềm/brownout/watchdog (mất khi cắt nguồn): biết nút có bị reset lúc bơm đang chạy không
+#define RTC_MAGIC 0x50554D50u  // "PUMP"
+static RTC_NOINIT_ATTR uint32_t rtc_magic;
+static RTC_NOINIT_ATTR uint32_t rtc_pump_on;
+static bool was_on_at_reset = false;
+
+static void rtc_mark(bool on)
+{
+    rtc_pump_on = on;
+    rtc_magic = RTC_MAGIC;
+}
 
 static bool has_watered = false;  // chưa tưới lần nào thì không có cooldown
 static uint32_t last_end_ms = 0;
@@ -42,6 +56,7 @@ static void emit(const pump_event_t *ev)
 static pump_event_t turn_off_locked(pump_source_t reason, uint32_t now)
 {
     relay_write(false);
+    rtc_mark(false);
     running = false;
     has_watered = true;
     last_end_ms = now;
@@ -82,6 +97,8 @@ static void pump_task(void *arg)
 
 void pump_init(void)
 {
+    was_on_at_reset = rtc_magic == RTC_MAGIC && rtc_pump_on && esp_reset_reason() != ESP_RST_POWERON;
+    rtc_mark(false);
     gpio_set_level(PIN_RELAY, RELAY_OFF_LEVEL);  // đặt mức OFF trước khi chuyển sang output
     gpio_config_t cfg = {
         .pin_bit_mask = 1ULL << PIN_RELAY,
@@ -121,6 +138,7 @@ ack_status_t pump_start(uint16_t duration_s, pump_source_t source, uint16_t cmd_
     run_cmd_seq = cmd_seq;
     run_target_s = duration_s;
     run_start_ms = now;
+    rtc_mark(true);
     relay_write(true);
     xSemaphoreGive(mtx);
 
@@ -135,7 +153,7 @@ bool pump_stop(void)
         xSemaphoreGive(mtx);
         return false;
     }
-    pump_event_t ev = turn_off_locked(run_source, now_ms());
+    pump_event_t ev = turn_off_locked(SRC_STOP, now_ms());
     xSemaphoreGive(mtx);
 
     emit(&ev);
@@ -150,6 +168,11 @@ pump_status_t pump_status(void)
                        running ? now - run_start_ms : 0, cooldown_left(now)};
     xSemaphoreGive(mtx);
     return s;
+}
+
+bool pump_was_on_at_reset(void)
+{
+    return was_on_at_reset;
 }
 
 void pump_clear_cooldown(void)

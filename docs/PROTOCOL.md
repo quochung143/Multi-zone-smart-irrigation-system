@@ -77,13 +77,24 @@ Chỉ người dùng bấm tưới thủ công mới dùng `force`; AI và tư�
 
 Ví dụ: Zone 2 chấp nhận lệnh seq 7: `03 02 51 00 07 00 00`
 
+### 3.3b `BOOT` — nút vừa khởi động (8 byte)
+
+| Offset | Trường | Kiểu | Mô tả |
+|---|---|---|---|
+| 0–3 | header | | `type = 4`, `seq` = seq uplink của nút |
+| 4 | `reason` | uint8 | `esp_reset_reason_t`: 1 poweron · 3 sw · 4 panic · 5 int_wdt · 6 task_wdt · 7 wdt · 9 brownout |
+| 5 | `flags` | uint8 | bit 0 `BOOT_FLAG_PUMP_ON`: bơm đang chạy lúc bị reset (nhớ trong RTC RAM, mất khi cắt nguồn) |
+| 6 | `resets` | uint16 | Số lần reset kể từ lúc cấp nguồn |
+
+Nút gửi một lần sau khi khởi động, lỗi thì thử lại mỗi 5 s tới khi gateway nhận. Bơm bật rồi tắt ngay mà có `BOOT` với `reason = brownout` và `flags = 1` thì nguyên nhân là sụt nguồn khi bơm khởi động (HARDWARE.md: tụ C1, diode D1, adapter).
+
 ### 3.4 `PUMP_EVENT` — bơm bật/tắt (10 byte)
 
 | Offset | Trường | Kiểu | Mô tả |
 |---|---|---|---|
 | 0–3 | header | | `type = 2` |
 | 4 | `on` | uint8 | 1 = vừa bật, 0 = vừa tắt |
-| 5 | `source` | uint8 | 0 CMD · 1 FALLBACK · 2 SAFETY_STOP · 3 FORCE |
+| 5 | `source` | uint8 | 0 CMD · 1 FALLBACK · 2 SAFETY_STOP · 3 FORCE · 4 STOP (chỉ ở gói tắt: tắt do lệnh dừng) |
 | 6 | `cmd_seq` | uint16 | Lệnh gây ra lần tưới này (0 nếu nút tự tưới fallback) |
 | 8 | `duration_s` | uint16 | Thời gian thực tế đã chạy (chỉ có nghĩa khi `on = 0`) |
 
@@ -162,6 +173,7 @@ sequenceDiagram
 | `TELEMETRY` | `{"t":"tel","zone":1,"seq":120,"soil":43.2,"soil_raw":2345,"temp":28.41,"hum":71.20,"pump":0,"mode":"normal","flags":0,"up":3600,"rssi":-58}` |
 | `PUMP_EVENT` | `{"t":"pump","zone":2,"on":0,"src":"cmd","cmd_seq":7,"dur":15}` |
 | `ACK` | `{"t":"ack","zone":2,"seq":7,"status":"ok"}` |
+| `BOOT` | `{"t":"boot","zone":1,"reason":"brownout","pump":true,"resets":1}` |
 
 Gateway còn tự phát mỗi 60 s một dòng thống kê cho mỗi zone đã nhận gói:
 

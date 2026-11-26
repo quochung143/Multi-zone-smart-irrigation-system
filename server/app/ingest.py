@@ -125,6 +125,23 @@ class Ingest:
             except GatewayOffline as e:
                 log.warning("Không gửi được cfg Zone %d: %s", zone_id, e)
 
+    async def on_boot(self, zone_id: int, msg: dict, now: datetime) -> None:
+        """Nút vừa khởi động. reason khác poweron = tự reset (brownout = sụt nguồn, *_wdt/panic = treo)."""
+        await self._seen(zone_id, now)
+        reason = str(msg.get("reason", "unknown"))
+        pump = bool(msg.get("pump"))
+        doc = {"ts": now, "zone_id": zone_id, "online": True, "boot": reason, "pump_at_reset": pump,
+               "resets": msg.get("resets")}
+        await self.store.insert_node_status(doc)
+        if reason == "poweron":
+            log.info("Zone %d nút khởi động (cấp nguồn)", zone_id)
+        else:
+            log.warning("Zone %d nút TỰ KHỞI ĐỘNG LẠI: %s%s, lần %s từ lúc cấp nguồn", zone_id, reason,
+                        " khi bơm đang chạy" if pump else "", msg.get("resets"))
+        if pump:
+            await self.events.on_node_reset(zone_id, now)
+        await self.ws.broadcast("boot", zone_id, {"reason": reason, "pump": pump, "resets": msg.get("resets")})
+
     async def on_stat(self, zone_id: int, msg: dict, now: datetime) -> None:
         doc = {"ts": now, "zone_id": zone_id, **{k: msg.get(k) for k in ("rx", "lost", "dup", "bad")}}
         await self.store.insert_link_stat(doc)

@@ -193,8 +193,14 @@ Gateway hiển thị trạng thái server, giờ, 3 zone (online, độ ẩm đ�
 | SCK | CLK, SCL | GPIO18 |
 | LED | BL | GPIO16 (hoặc nối thẳng 3V3) |
 | SDO (MISO) | | Để trống |
-| T_CLK, T_CS, T_DIN, T_DO, T_IRQ | Cảm ứng | Để trống |
+| T_CLK | Cảm ứng XPT2046 | GPIO18 (chung với SCK) |
+| T_DIN | | GPIO23 (chung với SDI) |
+| T_DO | | GPIO19 |
+| T_CS | | GPIO5 |
+| T_IRQ | | Để trống (`TOUCH_PIN_IRQ -1`; muốn dùng thì nối GPIO27 và đặt `TOUCH_PIN_IRQ 27`) |
 
+- **Cảm ứng**: chạm vào khối zone trên màn chính để mở màn điều khiển zone đó: nút tưới **5s / 10s / 20s** (luôn có cờ force, bỏ qua cooldown nhưng vẫn bị giới hạn `pump_max_s`) và **DUNG TUOI**; chạm thanh tiêu đề để quay lại, 60 s không chạm thì tự về. Lệnh tại chỗ dùng seq `0xC000–0xFFFF`, không gửi ACK lên server; server vẫn ghi lần tưới qua `pump` (`src=force`). Không nối cảm ứng thì đặt `TOUCH_ENABLED 0`.
+- **Hiệu chuẩn cảm ứng**: mỗi lần chạm console in `touch raw=(a,b) -> (x,y)`. Chạm 4 góc, điền min/max vào `TOUCH_RAW_*`; điểm nhận bị ngược trái/phải hoặc trên/dưới thì đổi `TOUCH_INV_X` / `TOUCH_INV_Y`, bị đổi trục thì đổi `TOUCH_SWAP_XY`.
 - Mặc định chip **ILI9341**. Màn dùng **ST7789** thì đặt `LCD_CONTROLLER LCD_CTRL_ST7789`.
 - Đỏ/xanh dương bị đảo: `LCD_SWAP_RB 1`. Chữ bị lật như soi gương: `LCD_MIRROR 1`. Hình lộn ngược: `LCD_FLIP 1`.
 - Module có jumper `J1` (bỏ qua LDO) thì để hở khi cấp 3V3 vào chân VCC.

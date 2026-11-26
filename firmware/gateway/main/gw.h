@@ -37,6 +37,9 @@ typedef struct {
     int8_t          rssi;
     bool            pump_on;     // cập nhật cả từ PUMP_EVENT, nhanh hơn chờ telemetry
     uint32_t        rx, lost;
+    uint8_t         boot_reason;  // esp_reset_reason_t lần khởi động gần nhất của nút, 0 = chưa nhận
+    bool            boot_pump_on; // nút bị reset khi bơm đang chạy
+    uint32_t        boot_age_s;
 } zone_view_t;
 void uplink_zone_view(int zone, zone_view_t *out);
 
@@ -58,6 +61,9 @@ typedef struct {
     uint32_t at_ms;
 } last_ack_t;
 void cmd_last_ack(last_ack_t *out);
+// Lệnh từ màn cảm ứng gateway: dur_s > 0 = tưới (force), 0 = dừng. Trả seq (>= 0xC000), 0 nếu hàng đợi đầy.
+// Kết quả xem qua cmd_last_ack (cùng zone, cùng seq).
+uint16_t cmd_local(uint8_t zone, uint16_t dur_s);
 
 // net.c: Wi-Fi STA vào hotspot + client MQTT; cấu hình lưu NVS, sửa qua console
 typedef struct {

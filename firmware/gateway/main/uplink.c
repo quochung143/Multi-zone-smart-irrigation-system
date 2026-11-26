@@ -40,6 +40,9 @@ static msg_telemetry_t last_tel[NUM_ZONES];
 static int8_t last_rssi[NUM_ZONES];
 static bool has_tel[NUM_ZONES];
 static bool pump_on[NUM_ZONES];
+static uint8_t boot_reason[NUM_ZONES];   // lần khởi động gần nhất của nút (0 = chưa nhận)
+static bool boot_pump_on[NUM_ZONES];
+static uint32_t boot_at_ms[NUM_ZONES];
 
 static void on_recv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 {
@@ -69,6 +72,18 @@ static void emit_pump_event(uint8_t zone, const msg_pump_event_t *m)
              "{\"t\":\"pump\",\"zone\":%u,\"on\":%u,\"src\":\"%s\",\"cmd_seq\":%u,\"dur\":%u}",
              zone, m->on, pump_source_name(m->source), m->cmd_seq, m->duration_s);
     gw_publish(zone, "pump", line, 1, false);
+}
+
+static void emit_boot(uint8_t zone, const msg_boot_t *m)
+{
+    char line[128];
+    bool pump = m->flags & BOOT_FLAG_PUMP_ON;
+    snprintf(line, sizeof(line), "{\"t\":\"boot\",\"zone\":%u,\"reason\":\"%s\",\"pump\":%s,\"resets\":%u}",
+             zone, reset_reason_name(m->reason), pump ? "true" : "false", m->resets);
+    gw_publish(zone, "boot", line, 1, false);
+    if (m->reason == 1) ESP_LOGI(TAG, "Z%u khoi dong (cap nguon)", zone);
+    else ESP_LOGW(TAG, "Z%u KHOI DONG LAI: %s%s, lan %u", zone, reset_reason_name(m->reason),
+                  pump ? " (bom dang chay)" : "", m->resets);
 }
 
 // Gói gửi lại (nút không nhận được ACK lớp MAC) có seq trùng; nút reset thì seq nhảy về 1.
@@ -123,6 +138,18 @@ static void handle_packet(const rx_packet_t *pkt)
         taskENTER_CRITICAL(&view_mux);
         pump_on[pkt->zone - 1] = m.on;
         last_rssi[pkt->zone - 1] = pkt->rssi;
+        taskEXIT_CRITICAL(&view_mux);
+        break;
+    }
+    case MSG_BOOT: {
+        msg_boot_t m;
+        memcpy(&m, pkt->data, sizeof(m));
+        emit_boot(pkt->zone, &m);
+        taskENTER_CRITICAL(&view_mux);
+        boot_reason[pkt->zone - 1] = m.reason;
+        boot_pump_on[pkt->zone - 1] = m.flags & BOOT_FLAG_PUMP_ON;
+        boot_at_ms[pkt->zone - 1] = now_ms();
+        if (boot_pump_on[pkt->zone - 1]) pump_on[pkt->zone - 1] = false;  // reset thì relay đã tắt
         taskEXIT_CRITICAL(&view_mux);
         break;
     }
@@ -233,6 +260,9 @@ void uplink_zone_view(int zone, zone_view_t *out)
     out->tel = last_tel[i];
     out->rssi = last_rssi[i];
     out->pump_on = pump_on[i];
+    out->boot_reason = boot_reason[i];
+    out->boot_pump_on = boot_pump_on[i];
+    out->boot_age_s = boot_reason[i] ? (now - boot_at_ms[i]) / 1000 : 0;
     taskEXIT_CRITICAL(&view_mux);
 }
 

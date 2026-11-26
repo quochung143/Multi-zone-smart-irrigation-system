@@ -64,7 +64,7 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
 
     // Log mặc định WARN (log Wi-Fi rất nhiều); module của gateway in cả INFO để chẩn đoán trên console
-    static const char *const tags[] = {"gw", "net", "cmd", "uplink"};
+    static const char *const tags[] = {"gw", "net", "cmd", "uplink", "display", "touch"};
     for (size_t i = 0; i < sizeof(tags) / sizeof(tags[0]); i++) esp_log_level_set(tags[i], ESP_LOG_INFO);
 
     gpio_config_t led = {.pin_bit_mask = 1ULL << PIN_LED, .mode = GPIO_MODE_OUTPUT};

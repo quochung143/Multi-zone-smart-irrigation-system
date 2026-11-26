@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -53,7 +54,8 @@ class CommandManager:
                "decided_by": decided_by}
         await self.store.insert_command(doc)
         try:
-            await self.link.publish(cmd_topic(zone_id), {**payload, "zone": zone_id, "seq": seq})
+            # ts: gateway bỏ lệnh tưới/dừng đến trễ quá CMD_MAX_AGE_S (MQTT rớt rồi nối lại), ACK "expired"
+            await self.link.publish(cmd_topic(zone_id), {**payload, "zone": zone_id, "seq": seq, "ts": int(time.time())})
         except LinkDown:
             await self._finish(zone_id, seq, "no_ack")
             raise GatewayOffline("mất kết nối broker") from None

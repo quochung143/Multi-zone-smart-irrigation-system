@@ -29,11 +29,15 @@ static const uint8_t NODE_MAC[NUM_ZONES][6] = {
 #define RELAY_ON_LEVEL        0
 #define RELAY_OFF_LEVEL       1
 
-// ===== Màn hình TFT SPI 240x320 (gateway) =====
+// ===== Màn hình TFT SPI (gateway) =====
+// Màn 2.4"/2.8": ILI9341 320x240. Màn 4.0": ST7796S 480x320.
 #define LCD_ENABLED           1              // 0 = gateway không có màn hình
 #define LCD_CTRL_ILI9341      1
 #define LCD_CTRL_ST7789       2
-#define LCD_CONTROLLER        LCD_CTRL_ILI9341  // đổi thành LCD_CTRL_ST7789 nếu màn dùng chip ST7789
+#define LCD_CTRL_ST7796       3
+#define LCD_CONTROLLER        LCD_CTRL_ST7796   // LCD_CTRL_ILI9341 / LCD_CTRL_ST7789 / LCD_CTRL_ST7796
+#define LCD_WIDTH             480            // chiều ngang khi xoay ngang: 320 (2.4"/2.8") hoặc 480 (4.0")
+#define LCD_HEIGHT            320            // 240 (2.4"/2.8") hoặc 320 (4.0")
 #define LCD_PIN_SCLK          18             // SCK / CLK
 #define LCD_PIN_MOSI          23             // SDI / MOSI / SDA
 #define LCD_PIN_CS            22
@@ -42,10 +46,36 @@ static const uint8_t NODE_MAC[NUM_ZONES][6] = {
 #define LCD_PIN_BL            16             // LED / BL (đèn nền), -1 nếu nối thẳng 3V3
 #define LCD_SPI_HZ            (20 * 1000 * 1000)
 #define LCD_SWAP_RB           0              // đỏ và xanh dương bị đảo màu thì đặt 1
-#define LCD_MIRROR            1              // chữ bị lật như soi gương thì đổi 0 <-> 1
-#define LCD_INVERT            1              // màu bị âm bản (nền trắng) thì đổi 0 <-> 1
+#define LCD_MIRROR            0              // chữ bị lật như soi gương thì đổi 0 <-> 1
+#define LCD_INVERT            0              // màu bị âm bản (nền trắng) thì đổi 0 <-> 1
 #define LCD_FLIP              0              // hình bị lộn ngược 180° thì đặt 1
 #define LCD_REFRESH_MS        1000
+
+// ===== Cảm ứng XPT2046 trên module TFT (gateway) =====
+// TOUCH_BITBANG 1: cảm ứng trên chân riêng, không chung dây nào với màn:
+//   T_CLK -> GPIO14, T_DIN -> GPIO13, T_DO -> GPIO19, T_CS -> GPIO5
+// TOUCH_BITBANG 0: chung bus SPI với màn: T_CLK -> GPIO18, T_DIN -> GPIO23 (cùng chân SCK/SDI của màn),
+//   T_DO -> GPIO19, T_CS -> GPIO5
+#define TOUCH_ENABLED         1              // 0 = không nối cảm ứng (màn chỉ hiển thị)
+#define TOUCH_BITBANG         1
+#define TOUCH_PIN_CLK         14             // T_CLK (chỉ dùng khi TOUCH_BITBANG 1)
+#define TOUCH_PIN_MOSI        13             // T_DIN (chỉ dùng khi TOUCH_BITBANG 1)
+#define TOUCH_PIN_CS          5              // T_CS
+#define TOUCH_PIN_MISO        19             // T_DO
+#define TOUCH_PIN_IRQ         -1             // T_IRQ: không nối, phát hiện chạm bằng đo lực nhấn (Z)
+#define TOUCH_SPI_HZ          (2 * 1000 * 1000)
+#define TOUCH_POLL_MS         20
+// Hiệu chuẩn: chạm 4 góc, đọc dòng log "touch raw=(x,y)" trên console rồi điền min/max.
+#define TOUCH_RAW_X_MIN       300
+#define TOUCH_RAW_X_MAX       3800
+#define TOUCH_RAW_Y_MIN       300
+#define TOUCH_RAW_Y_MAX       3800
+#define TOUCH_SWAP_XY         1              // màn xoay ngang: trục X màn = trục Y cảm ứng
+#define TOUCH_INV_X           1              // chạm trái mà điểm nhận ở bên phải thì đổi 0 <-> 1
+#define TOUCH_INV_Y           1              // chạm trên mà điểm nhận ở dưới thì đổi 0 <-> 1
+#define TOUCH_Z_MIN           300            // lực nhấn tối thiểu (lọc chạm hờ)
+#define TOUCH_DEBUG           1              // 1 = in giá trị thô cảm ứng mỗi 0.5 s (chẩn đoán đấu dây)
+#define CTRL_IDLE_MS          60000          // màn điều khiển zone: không chạm bấy nhiêu thì về màn chính
 
 // ===== Thời gian =====
 #define TELEMETRY_PERIOD_MS   30000
@@ -67,6 +97,7 @@ static const uint8_t NODE_MAC[NUM_ZONES][6] = {
 #define MQTT_DEFAULT_PORT     1883
 #define CMD_RETRY_MAX         3
 #define CMD_ACK_TIMEOUT_MS    300
+#define CMD_MAX_AGE_S         10      // gateway: lệnh tưới/dừng cũ hơn bấy nhiêu giây (theo giờ server) thì bỏ
 #define TX_RETRY_MAX          2       // node: gửi lại khi lỗi lớp MAC
 #define TX_WAIT_MS            100     // node: chờ callback gửi
 #define SCAN_AFTER_FAILS      2       // node: số lần gửi lỗi liên tiếp (đã gồm gửi lại) thì dò kênh

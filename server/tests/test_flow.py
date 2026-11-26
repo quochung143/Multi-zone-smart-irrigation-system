@@ -25,8 +25,8 @@ def test_gateway_online_resyncs_time_and_cfg(env):
         topics = [t for t, _ in env.link.sent]
         assert topics[0] == "irr/srv/time"
         assert [o["zone"] for o in env.link.cmds("cfg")] == [1, 2, 3]
-        assert env.link.cmds("cfg")[0] == {"t": "cfg", "low": 35.0, "max": 30, "fb": 10, "zone": 1,
-                                           "seq": env.link.cmds("cfg")[0]["seq"]}
+        cfg = {k: v for k, v in env.link.cmds("cfg")[0].items() if k != "ts"}
+        assert cfg == {"t": "cfg", "low": 35.0, "max": 30, "fb": 10, "zone": 1, "seq": cfg["seq"]}
         assert len(env.store.cols["gw_sessions"]) == 1
     asyncio.run(run())
 
@@ -59,11 +59,42 @@ def test_command_ack_and_no_ack(env, monkeypatch):
         await gw_online(env)
         ok = await env.commands.water(1, 10, "manual", force=True)
         lost = await env.commands.water(2, 10, "threshold")
-        assert env.link.cmds("cmd")[0] == {"t": "cmd", "dur": 10, "force": 1, "zone": 1, "seq": ok["seq"]}
+        sent = env.link.cmds("cmd")[0]
+        assert isinstance(sent.pop("ts"), int)  # gateway dùng để bỏ lệnh đến trễ
+        assert sent == {"t": "cmd", "dur": 10, "force": 1, "zone": 1, "seq": ok["seq"]}
         await env.ingest.handle("irr/z/1/ack", json.dumps({"seq": ok["seq"], "status": "ok"}).encode(), at(1))
         await asyncio.sleep(0.1)
         assert (await env.store.find_command(1, ok["seq"]))["status"] == "ok"
         assert (await env.store.find_command(2, lost["seq"]))["status"] == "no_ack"
+    asyncio.run(run())
+
+
+def pump(on, src="force", dur=0, seq=5):
+    return json.dumps({"t": "pump", "zone": 1, "on": on, "src": src, "cmd_seq": seq, "dur": dur}).encode()
+
+
+def test_pump_off_records_end_reason(env):
+    async def run():
+        await env.ingest.handle("irr/z/1/pump", pump(1), at(0))
+        await env.ingest.handle("irr/z/1/pump", pump(0, "stop", 3), at(3))
+        await env.ingest.handle("irr/z/1/pump", pump(1), at(10))
+        await env.ingest.handle("irr/z/1/pump", pump(0, "force", 10), at(20))
+        evs = env.store.cols["irrigation_events"]
+        assert [e["end_reason"] for e in evs] == ["stop", "done"]
+        assert evs[0]["source"] == "manual"
+    asyncio.run(run())
+
+
+def test_node_reset_while_pumping_closes_event(env):
+    async def run():
+        await env.ingest.handle("irr/z/1/pump", pump(1), at(0))
+        boot = {"t": "boot", "zone": 1, "reason": "brownout", "pump": True, "resets": 1}
+        await env.ingest.handle("irr/z/1/boot", json.dumps(boot).encode(), at(1))
+        ev = env.store.cols["irrigation_events"][0]
+        assert ev["end_reason"] == "reset" and ev["end_ts"] == at(1)
+        st = env.store.cols["node_status"][-1]
+        assert st["boot"] == "brownout" and st["pump_at_reset"] is True
+        assert not env.registry.zones[1].state.pump
     asyncio.run(run())
 
 

@@ -6,7 +6,7 @@
 
 typedef struct {
     bool          on;
-    pump_source_t source;      // khi tắt: nguồn đã bật bơm, hoặc SRC_SAFETY_STOP
+    pump_source_t source;      // khi tắt: nguồn đã bật bơm (hết giờ), SRC_SAFETY_STOP hoặc SRC_STOP
     uint16_t      cmd_seq;
     uint16_t      duration_s;  // thời gian đã chạy (khi on = false)
 } pump_event_t;
@@ -22,6 +22,8 @@ typedef struct {
 } pump_status_t;
 
 void pump_init(void);
+// true nếu lần reset vừa rồi xảy ra khi bơm đang chạy (đọc trong pump_init, trước khi xoá cờ)
+bool pump_was_on_at_reset(void);
 void pump_start_task(void);
 void pump_set_event_cb(pump_event_cb_t cb);  // gọi từ ngữ cảnh task, không gọi trong ISR
 

@@ -18,7 +18,7 @@ from .config import MQTT_RETRY_S, TIME_PERIOD_S, Settings
 
 log = logging.getLogger(__name__)
 
-UP_KINDS = ("tel", "pump", "ack", "node", "stat")
+UP_KINDS = ("tel", "pump", "ack", "node", "stat", "boot")
 GW_STATUS = "irr/gw/status"
 SRV_STATUS = "irr/srv/status"
 SRV_TIME = "irr/srv/time"

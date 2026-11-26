@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SOURCE = {"cmd": "cmd", "force": "manual", "fallback": "fallback"}
+# Gói OFF: src = nguồn đã bật bơm (tắt vì hết giờ), "stop" (lệnh dừng) hoặc "safety" (giới hạn an toàn)
+END_REASON = {"stop": "stop", "safety": "safety"}
 
 
 class EventTracker:
@@ -30,6 +32,7 @@ class EventTracker:
         cmd_seq = msg.get("cmd_seq") or None
         open_ev = await self.store.open_event(zone_id)
         if msg.get("on"):
+            log.info("Zone %d bơm BẬT src=%s seq=%s", zone_id, src, cmd_seq)
             if open_ev:  # mất gói off của lần trước
                 await self._close(open_ev, now, end_estimated=True)
             decided_by = await self._decided_by(zone_id, src, cmd_seq)
@@ -42,6 +45,8 @@ class EventTracker:
             await self.ws.broadcast("pump", zone_id, {"on": 1, "event": doc})
             return
         dur = msg.get("dur")
+        end_reason = END_REASON.get(src, "done")
+        log.info("Zone %d bơm TẮT sau %ss (%s)", zone_id, dur, end_reason)
         if open_ev is None:  # mất gói on: dựng lại từ dur
             decided_by = await self._decided_by(zone_id, src, cmd_seq)
             start = now - timedelta(seconds=dur or 0)
@@ -49,7 +54,13 @@ class EventTracker:
                        "source": SOURCE.get(src, src), "decided_by": decided_by, "cmd_seq": cmd_seq,
                        "soil_before": None, "start_estimated": True}
             open_ev["_id"] = await self.store.insert_event(open_ev)
-        await self._close(open_ev, now, duration_s=dur)
+        await self._close(open_ev, now, duration_s=dur, end_reason=end_reason)
+
+    async def on_node_reset(self, zone_id: int, now: datetime) -> None:
+        """Nút bị reset khi bơm đang chạy: relay đã tắt, đóng event đang mở."""
+        open_ev = await self.store.open_event(zone_id)
+        if open_ev:
+            await self._close(open_ev, now, end_estimated=True, end_reason="reset")
 
     async def on_tel(self, zone_id: int, pump: int, now: datetime) -> None:
         """tel báo bơm tắt nhưng event còn mở: gói pump off đã mất."""
@@ -70,10 +81,12 @@ class EventTracker:
         return cmd["decided_by"] if cmd else "unknown"
 
     async def _close(self, ev: dict, end: datetime, duration_s: float | None = None,
-                     end_estimated: bool = False) -> None:
+                     end_estimated: bool = False, end_reason: str | None = None) -> None:
         if duration_s is None:
             duration_s = round((end - ev["start_ts"]).total_seconds())
         fields = {"end_ts": end, "duration_s": duration_s}
+        if end_reason:
+            fields["end_reason"] = end_reason
         if end_estimated:
             fields["end_estimated"] = True
         await self.store.update_event(ev["_id"], fields)

@@ -436,6 +436,11 @@ function route() {
 }
 
 // ---------- WebSocket ----------
+const END_REASON = { stop: ", lệnh dừng", safety: ", chạm giới hạn an toàn", reset: ", NÚT BỊ RESET", done: "" };
+const RESET_REASON = {
+  brownout: "sụt nguồn, kiểm tra nguồn/tụ/diode bơm", panic: "lỗi phần mềm", task_wdt: "treo (watchdog)",
+  int_wdt: "treo (watchdog)", wdt: "treo (watchdog)", sw: "khởi động lại bằng lệnh",
+};
 function onMessage({ type, zone, data }) {
   switch (type) {
     case "snapshot":
@@ -451,9 +456,15 @@ function onMessage({ type, zone, data }) {
       state.zones[zone].pump = !!data.on;
       renderZone(zone);
       logEvent(data.on ? "PUMP_ON" : "PUMP_OFF",
-        `Zone ${zone}: bơm ${data.on ? "bật" : `tắt sau ${data.event.duration_s ?? "?"} s`} (${data.event.decided_by})`,
-        data.on ? "" : "warn");
+        `Zone ${zone}: bơm ${data.on ? "bật" : `tắt sau ${data.event.duration_s ?? "?"} s${END_REASON[data.event.end_reason] ?? ""}`} (${data.event.decided_by})`,
+        data.on ? "" : data.event.end_reason === "reset" ? "bad" : "warn");
       if (!data.on) { loadCharts(); loadWater(); }
+      break;
+    case "boot":
+      if (data.reason !== "poweron") {
+        logEvent("NODE_RESET", `Zone ${zone}: nút tự khởi động lại (${RESET_REASON[data.reason] ?? data.reason})` +
+          (data.pump ? ", bơm đang chạy thì bị ngắt" : ""), "bad");
+      }
       break;
     case "node":
       state.zones[zone].online = data.online; renderZone(zone);

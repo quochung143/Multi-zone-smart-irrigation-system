@@ -44,15 +44,20 @@ Nguyên tắc vẫn giữ như cũ: **server là "bộ não"**, nút tự bảo 
 |---|---|---|---|---|
 | GW→S | `irr/z/{zone}/tel` | `{"t":"tel","zone":1,"seq":120,"soil":43.2,"soil_raw":2345,"temp":28.41,"hum":71.2,"pump":0,"mode":"normal","flags":0,"up":3600,"rssi":-58}` | 0 | – |
 | GW→S | `irr/z/{zone}/pump` | `{"t":"pump","zone":2,"on":0,"src":"cmd","cmd_seq":7,"dur":15}` | 1 | – |
-| GW→S | `irr/z/{zone}/ack` | `{"t":"ack","zone":2,"seq":7,"status":"ok"}` | 1 | – |
+| GW→S | `irr/z/{zone}/ack` | `{"t":"ack","zone":2,"seq":7,"status":"ok"}` (`status` thêm `expired`, `busy`) | 0 | – |
+| GW→S | `irr/z/{zone}/boot` | `{"t":"boot","zone":1,"reason":"brownout","pump":true,"resets":1}` | 1 | – |
 | GW→S | `irr/z/{zone}/node` | `{"t":"node","zone":3,"online":true}` | 1 | ✔ |
 | GW→S | `irr/z/{zone}/stat` | `{"t":"stat","zone":1,"rx":120,"lost":2,"dup":1,"bad":0}` | 0 | – |
 | GW→S | `irr/gw/status` | `online` / `offline` (chuỗi, **LWT**) | 1 | ✔ |
-| S→GW | `irr/z/{zone}/cmd` | `{"t":"cmd","zone":2,"seq":7,"dur":15[,"force":1]}`, `{"t":"stop",...}`, `{"t":"cfg","zone":1,"seq":9,"low":35.0,"max":30,"fb":10}` | 1 | – |
+| S→GW | `irr/z/{zone}/cmd` | `{"t":"cmd","zone":2,"seq":7,"dur":15,"ts":1794000000[,"force":1]}`, `{"t":"stop",...}`, `{"t":"cfg","zone":1,"seq":9,"low":35.0,"max":30,"fb":10}` | 1 | – |
 | S→GW | `irr/srv/time` | `{"t":"time","epoch":1794000000}`, gửi mỗi 60 s | 0 | – |
 | S→GW | `irr/srv/status` | `online` / `offline` (chuỗi, **LWT**) | 1 | ✔ |
 
-- QoS 1 có thể giao một lệnh hai lần. Điều này vô hại vì nút bỏ qua lệnh trùng `seq` và trả lại ACK cũ.
+- QoS 1 có thể giao một lệnh hai lần. Gateway nhớ 8 cặp (zone, seq) gần nhất và bỏ hẳn lệnh trùng (không thực thi, không ACK lại); nút cũng bỏ qua lệnh trùng `seq`.
+- **Lệnh có hạn dùng**: server gắn `ts` (epoch giây) vào mọi lệnh. Gateway so với giờ server nhận qua `irr/srv/time`; lệnh `cmd`/`stop` cũ hơn `CMD_MAX_AGE_S` (10 s) thì bỏ và ACK `expired`. Mục đích: MQTT rớt rồi nối lại không làm bơm tưới hoặc dừng muộn hàng chục giây. Gateway chưa đồng bộ giờ hoặc lệnh không có `ts` thì vẫn thực thi.
+- ACK gửi QoS 0: mất thì server tự báo `no_ack` sau 5 s, tránh esp-mqtt gửi lại ACK cũ nhiều lần sau mỗi lần nối lại.
+- `boot`: nút báo lý do khởi động (`poweron`, `brownout` = sụt nguồn, `panic`/`task_wdt`/`int_wdt`/`wdt` = treo, `sw`…). `pump: true` = nút bị reset khi bơm đang chạy; server đóng event tưới đang mở với `end_reason: "reset"`, lưu vào `node_status` (`boot`, `pump_at_reset`) và hiện cảnh báo trên dashboard.
+- `pump` OFF: `src` là nguồn đã bật bơm khi tắt vì hết giờ, `"stop"` khi tắt vì lệnh dừng, `"safety"` khi chạm giới hạn an toàn. Server lưu vào `irrigation_events.end_reason` (`done`/`stop`/`safety`/`reset`).
 - Server **bỏ qua `node=online` đến từ bản tin retain**, vì đó có thể là trạng thái cũ của phiên trước. Server chỉ coi nút là online khi nhận được gói thật từ nút.
 
 ### 3.2 Server còn sống (phía gateway)

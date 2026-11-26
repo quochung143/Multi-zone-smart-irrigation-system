@@ -11,10 +11,12 @@
 
 #include "app_config.h"
 #include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_now.h"
+#include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -45,6 +47,13 @@ static volatile uint8_t channel = ESPNOW_CHANNEL;
 static int tx_fail_streak = SCAN_AFTER_FAILS - 1;
 static uint32_t next_scan_ms = 0;
 static volatile bool scan_requested = false;
+
+// Báo lý do khởi động lên gateway (gửi lại tới khi gateway nhận)
+#define BOOT_RETRY_MS 5000
+static RTC_NOINIT_ATTR uint32_t rtc_resets;  // số lần reset từ lúc cấp nguồn
+static bool boot_pending = true;
+static uint32_t next_boot_ms = 0;
+static msg_boot_t boot_msg;
 
 // Chống thực thi lặp khi gateway gửi lại lệnh
 static bool has_last_cmd = false;
@@ -140,6 +149,16 @@ static void send_telemetry(uint8_t zone)
     msg_telemetry_t msg;
     comm_build_telemetry(&msg, zone, ++tx_seq);
     if (!send_reliable(&msg, sizeof(msg))) ESP_LOGW(TAG, "gui telemetry loi");
+}
+
+static void send_boot(uint8_t zone)
+{
+    boot_msg.h = (msg_header_t){MSG_BOOT, zone, ++tx_seq};
+    if (send_reliable(&boot_msg, sizeof(boot_msg))) {
+        boot_pending = false;
+    } else {
+        next_boot_ms = now_ms() + BOOT_RETRY_MS;
+    }
 }
 
 static void send_ack(uint8_t zone, uint16_t cmd_seq, ack_status_t status)
@@ -252,6 +271,7 @@ static void comm_task(void *arg)
             if (zone) send_pump_event(zone, &ev);
 
         uint32_t now = now_ms();
+        if (boot_pending && zone && (int32_t)(now - next_boot_ms) >= 0) send_boot(zone);
         if (scan_requested) next_tel_ms = now;  // console 'scan': dò ngay bằng telemetry kế tiếp
         if ((int32_t)(now - next_tel_ms) >= 0) {
             if (zone) send_telemetry(zone);
@@ -268,8 +288,22 @@ static void comm_task(void *arg)
 
 // ---------- API ----------
 
+static void boot_info_init(void)
+{
+    esp_reset_reason_t r = esp_reset_reason();
+    if (r == ESP_RST_POWERON || r == ESP_RST_UNKNOWN) rtc_resets = 0;  // RTC chưa có giá trị hợp lệ
+    else rtc_resets++;
+    boot_msg.reason = (uint8_t)r;
+    boot_msg.flags = pump_was_on_at_reset() ? BOOT_FLAG_PUMP_ON : 0;
+    boot_msg.resets = (uint16_t)(rtc_resets > 0xFFFF ? 0xFFFF : rtc_resets);
+    if (r == ESP_RST_POWERON) ESP_LOGI(TAG, "khoi dong: cap nguon");
+    else ESP_LOGW(TAG, "khoi dong lai: %s%s (lan %u tu luc cap nguon)", reset_reason_name(r),
+                  boot_msg.flags ? ", BOM DANG CHAY" : "", boot_msg.resets);
+}
+
 void comm_init(void)
 {
+    boot_info_init();  // sau pump_init: cần pump_was_on_at_reset()
     gpio_config_t led = {.pin_bit_mask = 1ULL << PIN_LED, .mode = GPIO_MODE_OUTPUT};
     gpio_config(&led);
 

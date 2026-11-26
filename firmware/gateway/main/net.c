@@ -42,6 +42,7 @@ static EventGroupHandle_t events;
 static TimerHandle_t wifi_retry;
 static esp_mqtt_client_handle_t client;
 static volatile bool mqtt_up = false;
+static uint32_t mqtt_up_since_ms;
 static int mqtt_fails = 0;
 static bool first_connect = true;
 
@@ -156,6 +157,7 @@ static void on_mqtt(void *arg, esp_event_base_t base, int32_t id, void *data)
     switch ((esp_mqtt_event_id_t)id) {
     case MQTT_EVENT_CONNECTED:
         ESP_LOGI(TAG, "MQTT da noi %s", st.broker);
+        mqtt_up_since_ms = now_ms();
         mqtt_fails = 0;
         if (first_connect) esp_mqtt_client_publish(ev->client, TOPIC_GW_STATUS, "offline", 0, 1, 1);
         first_connect = false;
@@ -166,7 +168,12 @@ static void on_mqtt(void *arg, esp_event_base_t base, int32_t id, void *data)
         mqtt_up = true;
         break;
     case MQTT_EVENT_DISCONNECTED:
-        if (mqtt_up) ESP_LOGW(TAG, "MQTT mat ket noi");
+        if (mqtt_up) {
+            wifi_ap_record_t ap;
+            int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+            ESP_LOGW(TAG, "MQTT mat ket noi sau %lu s (Wi-Fi %d dBm)",
+                     (unsigned long)((now_ms() - mqtt_up_since_ms) / 1000), rssi);
+        }
         mqtt_up = false;
         cmd_on_server_status(false);
         if (++mqtt_fails >= MQTT_RESOLVE_FAILS) {
@@ -174,6 +181,19 @@ static void on_mqtt(void *arg, esp_event_base_t base, int32_t id, void *data)
             xEventGroupSetBits(events, BIT_RESOLVE);
         }
         break;
+    case MQTT_EVENT_ERROR: {
+        // Lý do lỗi để chẩn đoán rớt mạng: lỗi TLS/socket (Wi-Fi, Cloudflare) hay broker từ chối
+        const esp_mqtt_error_codes_t *e = ev->error_handle;
+        if (!e) break;
+        if (e->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT)
+            ESP_LOGW(TAG, "MQTT loi ket noi: tls=0x%x stack=0x%x errno=%d (%s)", e->esp_tls_last_esp_err,
+                     e->esp_tls_stack_err, e->esp_transport_sock_errno, strerror(e->esp_transport_sock_errno));
+        else if (e->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED)
+            ESP_LOGW(TAG, "MQTT broker tu choi: ma %d", e->connect_return_code);
+        else
+            ESP_LOGW(TAG, "MQTT loi loai %d", e->error_type);
+        break;
+    }
     case MQTT_EVENT_DATA:
         // Bản tin của server đều ngắn: bỏ qua bản tin bị chia mảnh
         if (ev->current_data_offset != 0 || ev->data_len != ev->total_data_len) break;

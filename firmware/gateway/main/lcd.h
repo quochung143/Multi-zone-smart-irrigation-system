@@ -1,11 +1,14 @@
 #pragma once
 #include <stdint.h>
 
+#include "app_config.h"
 #include "esp_err.h"
+#include "hal/spi_types.h"
 
-// Driver tối giản TFT SPI 240x320 (ILI9341 / ST7789) qua esp_lcd panel IO, vẽ ngang 320x240.
-#define LCD_W 320
-#define LCD_H 240
+// Driver tối giản TFT SPI (ILI9341 / ST7789 / ST7796) qua esp_lcd panel IO, vẽ ngang LCD_W x LCD_H.
+#define LCD_W LCD_WIDTH
+#define LCD_H LCD_HEIGHT
+#define LCD_SPI_HOST SPI3_HOST  // VSPI, cảm ứng XPT2046 dùng chung bus
 
 #define RGB565(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
 #define COLOR_BLACK  RGB565(0, 0, 0)

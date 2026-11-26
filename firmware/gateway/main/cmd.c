@@ -7,11 +7,15 @@
 #include "app_config.h"
 #include "cJSON.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_task_wdt.h"
 #include "freertos/task.h"
 #include "gw.h"
 
 #define JSON_MAX 256
+// seq của lệnh bấm trên màn gateway: 0xC000..0xFFFF, tách khỏi seq server cấp (đếm từ 1)
+#define LOCAL_SEQ_BASE 0xC000
+#define LOCAL_SEQ_MASK 0x3FFF
 
 static const char *TAG = "cmd";
 
@@ -20,6 +24,7 @@ typedef struct {
     uint16_t seq;
     uint8_t  len;
     uint8_t  data[16];
+    bool     local;  // lệnh từ màn cảm ứng: không gửi ACK lên server (server không biết seq này)
 } out_cmd_t;
 
 static QueueHandle_t cmd_queue;
@@ -55,11 +60,18 @@ static const char *ack_name(uint8_t s)
 static portMUX_TYPE ack_mux = portMUX_INITIALIZER_UNLOCKED;
 static last_ack_t last_ack;
 
-static void emit_ack(uint8_t zone, uint16_t seq, const char *status)
+static void emit_ack(uint8_t zone, uint16_t seq, const char *status, bool local)
 {
-    char line[80];
-    snprintf(line, sizeof(line), "{\"t\":\"ack\",\"zone\":%u,\"seq\":%u,\"status\":\"%s\"}", zone, seq, status);
-    gw_publish(zone, "ack", line, 1, false);
+    if (local) {
+        ESP_LOGI(TAG, "Lenh tai cho Z%u #%u -> %s", zone, seq, status);
+    } else {
+        char line[80];
+        snprintf(line, sizeof(line), "{\"t\":\"ack\",\"zone\":%u,\"seq\":%u,\"status\":\"%s\"}", zone, seq,
+                 status);
+        // QoS 0: ACK là kết quả tức thời, mất thì server tự báo no_ack. QoS 1 làm esp-mqtt gửi lại
+        // ACK cũ nhiều lần sau mỗi lần nối lại broker.
+        gw_publish(zone, "ack", line, 0, false);
+    }
 
     last_ack_t a = {.valid = true, .zone = zone, .seq = seq, .at_ms = now_ms()};
     strlcpy(a.status, status, sizeof(a.status));
@@ -139,6 +151,35 @@ void cmd_on_time(uint32_t epoch)
     }
 }
 
+// Chống lệnh trễ/lặp khi MQTT chập chờn (broker gửi lại bản QoS 1 sau khi nối lại):
+// - lệnh cmd/stop có "ts" (epoch server) cũ hơn CMD_MAX_AGE_S thì bỏ, ACK "expired"
+// - lệnh trùng (zone, seq) vừa xử lý thì bỏ hẳn, không thực thi lại, không ACK lại
+#define RECENT_N 8
+static struct {
+    uint8_t  zone;
+    uint16_t seq;
+} recent[RECENT_N];
+static int recent_pos;
+
+static bool seen_recently(uint8_t zone, uint16_t seq)
+{
+    for (int i = 0; i < RECENT_N; i++)
+        if (recent[i].zone == zone && recent[i].seq == seq) return true;
+    recent[recent_pos].zone = zone;
+    recent[recent_pos].seq = seq;
+    recent_pos = (recent_pos + 1) % RECENT_N;
+    return false;
+}
+
+// Tuổi lệnh theo đồng hồ server; -1 nếu không biết (lệnh không có ts hoặc gateway chưa đồng bộ giờ)
+static long command_age_s(const cJSON *doc)
+{
+    double ts = json_num(doc, "ts", 0);
+    uint32_t now = server_epoch_now();
+    if (ts <= 0 || now == 0) return -1;
+    return (long)now - (long)ts;
+}
+
 // Gọi từ task MQTT: irr/srv/time ({"t":"time","epoch":...}) hoặc irr/z/{zone}/cmd (cmd | stop | cfg)
 void cmd_handle_json(const char *json, int len)
 {
@@ -159,8 +200,17 @@ void cmd_handle_json(const char *json, int len)
         cmd_on_time(epoch > 0 ? (uint32_t)epoch : 0);
     } else if (strcmp(t, "ping") != 0) {
         out_cmd_t cmd;
-        if (!build_command(doc, t, &cmd)) ESP_LOGW(TAG, "Lenh khong hop le: %s", buf);
-        else if (xQueueSend(cmd_queue, &cmd, 0) != pdTRUE) emit_ack(cmd.zone, cmd.seq, "busy");
+        long age = command_age_s(doc);
+        if (!build_command(doc, t, &cmd)) {
+            ESP_LOGW(TAG, "Lenh khong hop le: %s", buf);
+        } else if (seen_recently(cmd.zone, cmd.seq)) {
+            ESP_LOGW(TAG, "Bo lenh lap Z%u #%u", cmd.zone, cmd.seq);
+        } else if (strcmp(t, "cfg") != 0 && age > CMD_MAX_AGE_S) {
+            ESP_LOGW(TAG, "Bo lenh tre Z%u #%u (%s, %ld s)", cmd.zone, cmd.seq, t, age);
+            emit_ack(cmd.zone, cmd.seq, "expired", false);
+        } else if (xQueueSend(cmd_queue, &cmd, 0) != pdTRUE) {
+            emit_ack(cmd.zone, cmd.seq, "busy", false);
+        }
     }
     cJSON_Delete(doc);
 }
@@ -192,13 +242,37 @@ static void cmd_task(void *arg)
         esp_task_wdt_reset();
         out_cmd_t cmd;
         if (xQueueReceive(cmd_queue, &cmd, pdMS_TO_TICKS(1000)) != pdTRUE) continue;
-        emit_ack(cmd.zone, cmd.seq, deliver(&cmd));
+        emit_ack(cmd.zone, cmd.seq, deliver(&cmd), cmd.local);
     }
+}
+
+// Lệnh bấm trên màn cảm ứng. Tưới luôn có cờ FORCE (người dùng đứng tại chỗ, bỏ qua cooldown),
+// nút vẫn giữ giới hạn pump_max_s. Bơm chạy/dừng vẫn lên server qua PUMP_EVENT (src=force).
+static uint16_t local_seq;
+
+uint16_t cmd_local(uint8_t zone, uint16_t dur_s)
+{
+    if (zone < 1 || zone > NUM_ZONES) return 0;
+    local_seq = (local_seq + 1) & LOCAL_SEQ_MASK;
+    out_cmd_t c = {.zone = zone, .seq = LOCAL_SEQ_BASE | local_seq, .local = true};
+    if (dur_s > 0) {
+        msg_cmd_water_t m = {{MSG_CMD_WATER, zone, c.seq}, dur_s, CMD_FLAG_FORCE};
+        memcpy(c.data, &m, sizeof(m));
+        c.len = sizeof(m);
+    } else {
+        msg_cmd_stop_t m = {{MSG_CMD_STOP, zone, c.seq}};
+        memcpy(c.data, &m, sizeof(m));
+        c.len = sizeof(m);
+    }
+    if (xQueueSend(cmd_queue, &c, 0) != pdTRUE) return 0;
+    return c.seq;
 }
 
 void cmd_init(void)
 {
     cmd_queue = xQueueCreate(8, sizeof(out_cmd_t));
+    // Bắt đầu ngẫu nhiên: nút bỏ qua lệnh trùng seq lệnh trước, khởi động lại gateway không được lặp seq cũ
+    local_seq = esp_random() & LOCAL_SEQ_MASK;
 }
 
 void cmd_start_tasks(void)
