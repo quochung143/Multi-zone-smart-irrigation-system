@@ -1,7 +1,9 @@
 """Đăng nhập dashboard khi mở ra Internet (docs/SERVER.md §13).
 
 - Bật khi DASH_PASS khác rỗng; rỗng thì không hỏi mật khẩu (chạy thử trong máy).
-- Phiên = cookie "irr_session" = user|hết hạn|HMAC-SHA256. Khoá ký suy ra từ DASH_PASS:
+- Phiên = cookie "irr_session" = user|hết hạn|HMAC-SHA256, là cookie phiên (không Max-Age): đóng
+  trình duyệt là mất. Thêm cờ sessionStorage "irr_in" ở trình duyệt: mỗi lần mở web ở tab mới đều
+  phải đăng nhập lại (F5 trong cùng tab thì không). Khoá ký suy ra từ DASH_PASS:
   đổi mật khẩu là mọi phiên cũ mất hiệu lực, khởi động lại server thì phiên vẫn còn.
 - Chưa đăng nhập: /api/* trả 401, trang khác chuyển về /login, WebSocket /ws bị đóng mã 4401.
 """
@@ -20,7 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 router = APIRouter()
 
 COOKIE = "irr_session"
-SESSION_S = 7 * 24 * 3600
+SESSION_S = 12 * 3600  # hạn tối đa của phiên kể cả khi trình duyệt không đóng
 FAIL_DELAY_S = 1.0  # làm chậm dò mật khẩu
 # Ảnh nền + favicon cần tải được ngay ở trang đăng nhập
 PUBLIC_PATHS = {"/login", "/logout", "/login-bg.webp", "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png"}
@@ -121,7 +123,7 @@ LOGIN_PAGE = """<!doctype html>
 <body>
 <div class="art" role="img" aria-label="Tranh vẽ vân gỗ với muông thú và cây cỏ"></div>
 <main class="side">
-<form method="post" action="/login">
+<form method="post" action="/login" onsubmit="try{{sessionStorage.setItem('irr_in','1')}}catch(e){{}}">
   <div class="strip" aria-hidden="true"></div>
   <div class="brand">
     <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
@@ -164,7 +166,7 @@ async def login(request: Request, user: str = Form(""), password: str = Form("")
     resp = RedirectResponse(_safe_next(next), status_code=303)
     # Qua Cloudflare Tunnel thì trình duyệt dùng https dù server chỉ nhận http
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
-    resp.set_cookie(COOKIE, make_token(request.app, s.dash_user), max_age=SESSION_S, httponly=True,
+    resp.set_cookie(COOKIE, make_token(request.app, s.dash_user), httponly=True,
                     secure=secure, samesite="lax")
     return resp
 

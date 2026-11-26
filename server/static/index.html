@@ -8,6 +8,22 @@
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="theme-color" content="#0a4225">
+  <!-- Mở web ở tab mới là phải đăng nhập lại: cờ "irr_in" chỉ được đặt khi bấm Đăng nhập trong tab này -->
+  <style id="gate-hide">html{visibility:hidden}</style>
+  <script>
+  (function () {
+    var show = function () { var g = document.getElementById("gate-hide"); if (g) g.remove(); };
+    var toLogin = function () { location.replace("/login?next=" + encodeURIComponent(location.pathname)); };
+    try { if (sessionStorage.getItem("irr_in")) return show(); } catch (e) { return show(); }
+    fetch("/api/health", { credentials: "same-origin" }).then(function (r) {
+      if (r.status === 401) return toLogin();
+      return r.json().then(function (h) {
+        if (!h.auth) { try { sessionStorage.setItem("irr_in", "1"); } catch (e) {} return show(); }
+        fetch("/logout", { method: "POST", credentials: "same-origin" }).then(toLogin, toLogin);
+      });
+    }).catch(show);
+  })();
+  </script>
   <!-- Inter tải không chặn: mạng hotspot không có internet thì dùng font hệ thống -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
   <!-- ?v=: đổi mỗi lần sửa css/js để Cloudflare và trình duyệt không dùng bản cache cũ -->
@@ -82,7 +98,7 @@
     </div>
     <div class="actions">
       <button id="stop-all" class="danger"><svg class="ic"><use href="#i-stop"/></svg><span class="hide-sm">Dừng tất cả</span></button>
-      <form method="post" action="/logout" id="logout" hidden><button class="ghost icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg class="ic"><use href="#i-out"/></svg></button></form>
+      <form method="post" action="/logout" id="logout" hidden onsubmit="try{sessionStorage.removeItem('irr_in')}catch(e){}"><button class="ghost icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg class="ic"><use href="#i-out"/></svg></button></form>
     </div>
   </header>
 

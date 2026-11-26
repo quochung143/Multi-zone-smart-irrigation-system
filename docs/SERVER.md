@@ -342,7 +342,9 @@ Gateway chạy theo kênh của hotspot điện thoại. Kênh này không chọ
 
 **Đăng nhập** ([server/app/auth.py](../server/app/auth.py)):
 - Bật bằng `DASH_USER` / `DASH_PASS` trong `server/.env`. Nếu `DASH_PASS` trống thì không hỏi đăng nhập và log in cảnh báo; chỉ dùng cách này khi chạy trong máy.
-- **Cookie phiên**: tên `irr_session`, chứa `user|hết hạn|HMAC-SHA256`, hạn 7 ngày. Cookie có cờ `HttpOnly` và `SameSite=Lax`, và có thêm `Secure` khi truy cập qua https, nhận biết bằng header `X-Forwarded-Proto` do Cloudflare gửi.
+- **Cookie phiên**: tên `irr_session`, chứa `user|hết hạn|HMAC-SHA256`, hạn tối đa 12 giờ, là cookie phiên (không `Max-Age`) nên đóng trình duyệt là mất.
+- **Luôn vào trang đăng nhập trước**: dashboard kiểm tra cờ `sessionStorage` `irr_in` (chỉ đặt khi bấm *Đăng nhập* trong tab đó). Mở web ở tab mới thì không có cờ → tự đăng xuất và chuyển về `/login`. Tải lại (F5) trong cùng tab thì vẫn ở lại dashboard.
+- Cookie có cờ `HttpOnly` và `SameSite=Lax`, và có thêm `Secure` khi truy cập qua https, nhận biết bằng header `X-Forwarded-Proto` do Cloudflare gửi.
 - **Khoá ký phiên** được suy ra từ `DASH_PASS`. Đổi mật khẩu là mọi phiên cũ mất hiệu lực. Khởi động lại server thì phiên vẫn còn.
 - **Chưa đăng nhập** thì:
   - `/api/*` trả **401**;
