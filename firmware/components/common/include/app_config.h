@@ -24,10 +24,10 @@ static const uint8_t NODE_MAC[NUM_ZONES][6] = {
 // ===== Chân (node) =====
 #define PIN_SOIL_ADC_CHANNEL  ADC_CHANNEL_6  // GPIO34, ADC1
 #define PIN_DHT               27             // DHT22 DATA (kéo lên 4.7–10k)
-#define PIN_RELAY             26             // relay active-LOW
+#define PIN_RELAY             26             // relay active-HIGH (module kích mức cao)
 #define PIN_LED               2
-#define RELAY_ON_LEVEL        0
-#define RELAY_OFF_LEVEL       1
+#define RELAY_ON_LEVEL        1              // đổi 0/1 cả hai dòng nếu relay chạy ngược
+#define RELAY_OFF_LEVEL       0
 
 // ===== Màn hình TFT SPI (gateway) =====
 // Màn 2.4"/2.8": ILI9341 320x240. Màn 4.0": ST7796S 480x320.

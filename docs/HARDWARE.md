@@ -45,7 +45,7 @@ Vẽ theo từng khối, các khối nối với nhau qua **nhãn net** (`+5V`, 
      GND ────────┤ GND                    │
                  │                 GPIO34 ├──────── SOIL_AO   (ADC1_CH6)
                  │                 GPIO27 ├──────── DHT_DATA  (RMT RX + open-drain)
-                 │                 GPIO26 ├──────── RELAY_IN  (kích LOW)
+                 │                 GPIO26 ├──────── RELAY_IN  (kích HIGH)
                  │                  GPIO2 ├── LED onboard (trạng thái)
                  │                    USB ├── nạp code / console Serial
                  └────────────────────────┘
@@ -68,7 +68,7 @@ Vẽ theo từng khối, các khối nối với nhau qua **nhãn net** (`+5V`, 
 ### 2.4 Khối chấp hành — relay + bơm
 
 ```
- K1 Relay module 1 kênh 5V (opto, kích LOW)
+ K1 Relay module 1 kênh 5V (kích HIGH)
  ┌──────────────┐
  │ IN           ├── RELAY_IN
  │ VCC          ├── +5V
@@ -83,7 +83,7 @@ Vẽ theo từng khối, các khối nối với nhau qua **nhãn net** (`+5V`, 
                                GND ─────────┴────────────┘
 ```
 
-Relay **đóng** (IN = LOW) thì `COM`–`NO` thông, +5V cấp vào bơm. D1 mắc ngược song song với bơm để dập xung điện áp khi ngắt.
+Relay **đóng** (IN = HIGH) thì `COM`–`NO` thông, +5V cấp vào bơm. D1 mắc ngược song song với bơm để dập xung điện áp khi ngắt.
 
 ## 3. Netlist
 
@@ -105,7 +105,7 @@ Relay **đóng** (IN = LOW) thì `COM`–`NO` thông, +5V cấp vào bơm. D1 m�
 | U2 | Cảm biến độ ẩm đất điện dung | v1.2 / v2.0 | Đo độ ẩm đất (analog) |
 | U3 | DHT22 / AM2302 | Module 3 chân hoặc cảm biến 4 chân | Nhiệt độ, độ ẩm không khí |
 | R1 | Điện trở kéo lên | 10 kΩ (4.7–10 kΩ) | Kéo DATA lên 3.3V (module 3 chân đã có sẵn) |
-| K1 | Module relay 1 kênh | 5V, opto, kích LOW | Đóng/ngắt bơm |
+| K1 | Module relay 1 kênh | 5V, kích HIGH | Đóng/ngắt bơm |
 | M1 | Bơm chìm mini | 5V DC, ~100–200 mA | Tưới |
 | D1 | Diode Schottky | 1N5819 (hoặc 1N4007) | Dập điện áp ngược của động cơ |
 | C1 | Tụ hóa | 1000 µF / 10 V | Ổn định 5V khi bơm khởi động |
@@ -134,7 +134,8 @@ Relay **đóng** (IN = LOW) thì `COM`–`NO` thông, +5V cấp vào bơm. D1 m�
 ### 5.3 Relay → GPIO26
 
 - Tránh các chân strapping (GPIO0, 2, 5, 12, 15) và các chân có xung lúc khởi động, để bơm không giật lúc cấp nguồn.
-- Firmware đặt `GPIO26 = HIGH` (relay OFF) trước khi cấu hình output, và pumpTask ép relay OFF mỗi 100 ms khi không tưới.
+- Mức kích đặt bằng `RELAY_ON_LEVEL` / `RELAY_OFF_LEVEL` trong `app_config.h` (hiện tại kích HIGH: `1` = đóng, `0` = nhả). Relay chạy ngược thì đổi 0/1 cả hai dòng.
+- Firmware đặt `GPIO26` về mức OFF trước khi cấu hình output, và pumpTask ép relay OFF mỗi 100 ms khi không tưới.
 - **Lưu ý mức logic**: module relay 5V kích LOW có opto với anode LED nối 5V. Khi ESP32 xuất HIGH = 3.3V, LED opto còn chênh khoảng 1.7 V, nên có module **không nhả hẳn**. Khi lắp thử cần kiểm tra:
   1. Nếu relay nhả bình thường ở HIGH thì giữ nguyên.
   2. Nếu không nhả: dùng module có jumper `JD-VCC` (cấp `VCC` opto = 3.3V, `JD-VCC` = 5V), hoặc thay bằng module relay kích HIGH có transistor, hoặc MOSFET logic-level (AO3400/IRLZ44N) + diode D1.
